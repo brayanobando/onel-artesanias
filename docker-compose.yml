@@ -1,0 +1,275 @@
+# =============================================================================
+# docker-compose.yml — O'nel Artesanías Puerto Caicedo, Putumayo
+# =============================================================================
+# Orquesta los 5 servicios que componen la plataforma completa.
+# Uso rápido:
+#   Levantar todo:        docker compose up -d
+#   Ver logs:             docker compose logs -f
+#   Detener todo:         docker compose down
+#   Reconstruir un svc:   docker compose build <servicio> && docker compose up -d <servicio>
+# =============================================================================
+
+# La clave "version" ya es obsoleta en Docker Compose v2+, pero se mantiene
+# por compatibilidad con herramientas antiguas. Docker la ignora automáticamente.
+version: '3.9'
+
+services:
+
+  # ===========================================================================
+  # POSTGRESQL — Base de datos relacional principal
+  # ===========================================================================
+  # Guarda toda la información persistente del negocio:
+  #   • Usuarios y artesanos (tabla User)
+  #   • Productos y categorías (tabla Product)
+  #   • Pedidos y líneas de pedido (tabla Order / OrderItem)
+  #   • Direcciones de envío (tabla Address)
+  # Se accede desde el backend a través de Prisma ORM.
+  # Puerto externo 5437 (en lugar del 5432 estándar) para evitar conflictos
+  # si ya tienes PostgreSQL instalado localmente en tu máquina.
+  # ===========================================================================
+  postgres:
+    image: postgres:16-alpine          # versión 16, imagen ligera Alpine Linux
+    container_name: onel_postgres      # nombre fijo del contenedor
+    restart: unless-stopped            # se reinicia solo si falla; no si lo paras manualmente
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-onel_user}       # usuario de la base de datos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-onel_pass} # contraseña (leer de .env si existe)
+      POSTGRES_DB: ${POSTGRES_DB:-onel_db}             # nombre de la base de datos
+
+    volumes:
+      # Volumen nombrado: los datos de la BD sobreviven a 'docker compose down'
+      # Sin esto, la BD se borraría al detener el contenedor
+      - postgres_data:/var/lib/postgresql/data
+
+    ports:
+      # formato  "puerto_de_tu_maquina:puerto_dentro_del_contenedor"
+      - '5437:5432'   # accede con: psql -h localhost -p 5437 -U onel_user -d onel_db
+
+    networks:
+      - onel_network  # red interna compartida con los demás servicios
+
+    healthcheck:
+      # Docker espera que este comando devuelva 0 antes de marcar el servicio como "healthy"
+      # El backend usa "condition: service_healthy", así que no arranca hasta que esto pase
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-onel_user} -d ${POSTGRES_DB:-onel_db}']
+      interval: 10s   # revisa cada 10 segundos
+      timeout: 5s     # falla si no responde en 5 segundos
+      retries: 5      # intenta 5 veces antes de marcar el servicio como unhealthy
+
+
+  # ===========================================================================
+  # REDIS — Caché en memoria y gestor de sesiones
+  # ===========================================================================
+  # Usado por el backend para:
+  #   • Guardar sesiones de usuario (tokens JWT en lista negra)
+  #   • Caché de consultas frecuentes (catálogo de productos, filtros)
+  #   • Cola de trabajos en segundo plano (notificaciones, emails)
+  # Es mucho más rápido que ir a PostgreSQL para datos temporales.
+  # ===========================================================================
+  redis:
+    image: redis:7-alpine              # versión 7 de Redis, imagen Alpine
+    container_name: onel_redis
+    restart: unless-stopped
+
+    # Arranca Redis con contraseña obligatoria para mayor seguridad
+    command: redis-server --requirepass ${REDIS_PASSWORD:-onel_redis_pass}
+
+    volumes:
+      # Persiste el caché en disco para que sobreviva reinicios
+      - redis_data:/data
+
+    ports:
+      - '6379:6379'   # puerto estándar de Redis; útil para conectarte con Redis Insight
+
+    networks:
+      - onel_network
+
+    healthcheck:
+      # Envía un PING a Redis; si responde PONG, el servicio está listo
+      test: ['CMD', 'redis-cli', '--no-auth-warning', '-a', '${REDIS_PASSWORD:-onel_redis_pass}', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
+  # ===========================================================================
+  # MINIO — Almacenamiento de objetos compatible con S3 (imágenes de productos)
+  # ===========================================================================
+  # Alternativa open-source a AWS S3 que corre localmente dentro de Docker.
+  # Se usa para guardar las fotos de los productos artesanales.
+  # El backend sube imágenes aquí y MinIO devuelve una URL pública accesible
+  # desde el navegador (http://localhost:9000/onel-images/productos/foto.jpg).
+  #
+  # Sin MinIO las imágenes se guardarían en /tmp dentro del contenedor del
+  # backend y se perderían cada vez que se reconstruye la imagen Docker.
+  # Con MinIO se almacenan en un volumen persistente.
+  #
+  # Puertos:
+  #   9000 → API S3 (el backend sube/descarga archivos aquí)
+  #   9001 → Consola web de administración (http://localhost:9001)
+  # ===========================================================================
+  minio:
+    image: minio/minio:latest
+    container_name: onel_minio
+    restart: unless-stopped
+
+    # Arranca el servidor en /data y habilita la consola web en el puerto 9001
+    command: server /data --console-address ":9001"
+
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-onel_minio_user}         # usuario administrador
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-onel_minio_pass} # contraseña administrador
+
+    volumes:
+      # Las imágenes de los productos se guardan aquí de forma permanente
+      - minio_data:/data
+
+    ports:
+      - '9000:9000'   # API S3 — el backend se conecta a este puerto
+      - '9001:9001'   # Consola web — abre http://localhost:9001 en tu navegador
+
+    networks:
+      - onel_network
+
+    healthcheck:
+      # Comprueba que el endpoint de salud de MinIO responde con HTTP 200
+      test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
+      interval: 30s   # MinIO tarda más en arrancar, revisamos cada 30s
+      timeout: 20s
+      retries: 3
+
+
+  # ===========================================================================
+  # BACKEND — API REST construida con NestJS + Prisma
+  # ===========================================================================
+  # Es el corazón lógico de la aplicación. Expone la API en el puerto 3001.
+  # Se encarga de:
+  #   • Autenticación JWT (registro, login, refresh tokens)
+  #   • CRUD de productos, artesanos, pedidos, usuarios
+  #   • Subida y gestión de imágenes (las envía a MinIO)
+  #   • Validación de datos con class-validator
+  #   • Comunicación con PostgreSQL (via Prisma) y Redis (via ioredis)
+  #
+  # El backend NO arranca hasta que PostgreSQL, Redis y MinIO estén "healthy"
+  # (gracias a depends_on con condition: service_healthy).
+  # Esto evita errores de conexión al iniciar por primera vez.
+  # ===========================================================================
+  backend:
+    build:
+      context: ./backend      # carpeta con el código fuente del backend
+      dockerfile: Dockerfile  # instrucciones para construir la imagen Docker
+
+    container_name: onel_backend
+    restart: unless-stopped
+
+    env_file:
+      # Carga variables de entorno desde backend/.env (secretos, claves API, etc.)
+      # Las variables definidas en 'environment' abajo sobreescriben las del .env
+      - ./backend/.env
+
+    environment:
+      # URL de conexión a PostgreSQL — usa el nombre del servicio "postgres" como host
+      # dentro de la red Docker (no "localhost"), porque cada servicio tiene su propio IP
+      DATABASE_URL: postgresql://${POSTGRES_USER:-onel_user}:${POSTGRES_PASSWORD:-onel_pass}@postgres:5432/${POSTGRES_DB:-onel_db}
+
+      # URL de Redis — igual, "redis" es el hostname dentro de la red Docker
+      REDIS_URL: redis://:${REDIS_PASSWORD:-onel_redis_pass}@redis:6379
+
+      # Configuración de MinIO para que el backend sepa dónde subir las imágenes
+      MINIO_ENDPOINT: minio        # hostname del servicio MinIO dentro de Docker
+      MINIO_PORT: '9000'           # puerto de la API S3 de MinIO
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-onel_minio_user}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-onel_minio_pass}
+      MINIO_BUCKET: onel-images    # nombre del bucket donde se guardan las imágenes
+      # URL pública que el frontend usará para mostrar las imágenes en el navegador
+      MINIO_PUBLIC_URL: http://localhost:9000
+
+    ports:
+      - '3001:3001'   # la API REST está disponible en http://localhost:3001/api
+
+    networks:
+      - onel_network
+
+    depends_on:
+      # El backend espera a que estos servicios estén completamente listos
+      postgres:
+        condition: service_healthy  # espera hasta que PostgreSQL acepte conexiones
+      redis:
+        condition: service_healthy  # espera hasta que Redis responda PONG
+      minio:
+        condition: service_healthy  # espera hasta que MinIO esté listo para subir archivos
+
+
+  # ===========================================================================
+  # FRONTEND — Interfaz web construida con Next.js 15 (App Router)
+  # ===========================================================================
+  # Es lo que ve el usuario en el navegador. Corre en el puerto 3000.
+  # Incluye todas las páginas de la tienda:
+  #   • Página de inicio, tienda, detalle de producto
+  #   • Carrito de compras y checkout
+  #   • Perfil de usuario y seguimiento de pedidos
+  #   • Panel del artesano (dashboard, productos, pedidos)
+  #   • Panel de administración
+  #   • Páginas informativas (nosotros, artesanos, blog, contacto)
+  #
+  # Se comunica con el backend a través de NEXT_PUBLIC_API_URL.
+  # El frontend no depende directamente de la BD o Redis; todo pasa por el backend.
+  # ===========================================================================
+  frontend:
+    build:
+      context: ./frontend     # carpeta con el código fuente del frontend
+      dockerfile: Dockerfile
+
+    container_name: onel_frontend
+    restart: unless-stopped
+
+    env_file:
+      # Variables de entorno del frontend (configuración Next.js, etc.)
+      - ./frontend/.env
+
+    environment:
+      # URL base de la API del backend — las variables NEXT_PUBLIC_ son visibles
+      # tanto en el servidor como en el navegador del cliente
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api
+
+    ports:
+      - '3000:3000'   # la tienda está disponible en http://localhost:3000
+
+    networks:
+      - onel_network
+
+    depends_on:
+      # El frontend espera a que el backend esté levantado antes de arrancar
+      # (no usa healthcheck porque el backend no tiene uno definido aquí)
+      - backend
+
+
+# =============================================================================
+# VOLÚMENES — Almacenamiento persistente
+# =============================================================================
+# Los volúmenes son carpetas gestionadas por Docker que sobreviven a reinicios
+# y a 'docker compose down'. Se pierden solo con 'docker compose down -v'.
+#
+#   postgres_data  → todos los registros de la base de datos
+#   redis_data     → caché y sesiones guardadas en disco
+#   minio_data     → imágenes de los productos artesanales
+# =============================================================================
+volumes:
+  postgres_data:   # datos de PostgreSQL
+  redis_data:      # datos de Redis
+  minio_data:      # imágenes almacenadas en MinIO
+
+
+# =============================================================================
+# REDES — Comunicación interna entre servicios
+# =============================================================================
+# Todos los servicios comparten la red "onel_network".
+# Dentro de esta red, cada servicio se identifica por su nombre
+# (por ejemplo, el backend se conecta a PostgreSQL usando el host "postgres",
+# no "localhost"). Esto es lo que permite que los servicios se encuentren
+# entre sí sin necesidad de conocer las IPs reales.
+# =============================================================================
+networks:
+  onel_network:
+    driver: bridge  # modo bridge: red virtual aislada del resto del sistema

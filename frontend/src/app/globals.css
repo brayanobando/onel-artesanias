@@ -1,0 +1,197 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── LIGHT MODE (default) ──────────────────────────────────── */
+@layer base {
+  :root {
+    --radius: 0.75rem;
+    --background: 250 248 243;       /* #FAF8F3 cream */
+    --foreground: 26 15 5;           /* dark brown text */
+    --card: 255 255 255;             /* white cards */
+    --card-foreground: 26 15 5;
+    --popover: 255 255 255;
+    --popover-foreground: 26 15 5;
+    --primary: 212 117 26;           /* #d4751a orange */
+    --primary-foreground: 255 255 255;
+    --secondary: 241 236 228;        /* warm beige */
+    --secondary-foreground: 26 15 5;
+    --muted: 241 236 228;
+    --muted-foreground: 120 80 40;
+    --accent: 241 236 228;
+    --accent-foreground: 26 15 5;
+    --destructive: 220 38 38;
+    --destructive-foreground: 255 255 255;
+    --border: 220 210 195;
+    --input: 241 236 228;
+    --ring: 212 117 26;
+  }
+
+  /* ─── DARK MODE ─────────────────────────────────────────────── */
+  .dark {
+    --background: 13 7 2;            /* #0d0702 */
+    --foreground: 245 240 235;
+    --card: 30 18 10;
+    --card-foreground: 245 240 235;
+    --popover: 30 18 10;
+    --popover-foreground: 245 240 235;
+    --primary: 212 117 26;
+    --primary-foreground: 245 240 235;
+    --secondary: 46 28 13;
+    --secondary-foreground: 245 240 235;
+    --muted: 46 28 13;
+    --muted-foreground: 163 118 72;
+    --accent: 79 50 25;
+    --accent-foreground: 245 240 235;
+    --destructive: 220 38 38;
+    --destructive-foreground: 245 240 235;
+    --border: 79 50 25;
+    --input: 46 28 13;
+    --ring: 212 117 26;
+  }
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: rgb(var(--border) / 0.5);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: rgb(var(--background));
+    color: rgb(var(--foreground));
+    font-family: var(--font-inter), system-ui, sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-playfair), Georgia, serif;
+  }
+
+  /* Custom scrollbar — light mode */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: rgb(241 236 228); }
+  ::-webkit-scrollbar-thumb { background: rgb(212 117 26 / 0.4); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgb(212 117 26); }
+
+  /* Custom scrollbar — dark mode */
+  .dark ::-webkit-scrollbar-track { background: rgb(13, 7, 2); }
+  .dark ::-webkit-scrollbar-thumb { background: rgb(79, 50, 25); }
+  .dark ::-webkit-scrollbar-thumb:hover { background: rgb(212, 117, 26); }
+}
+
+@layer components {
+  /* ─── Rainbow gradient text ─────────────────────────────────── */
+  .gradient-text {
+    background: linear-gradient(135deg, #e63946 0%, #f4a261 20%, #e9c46a 40%, #2a9d8f 70%, #6a0572 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* ─── Rainbow horizontal bar ────────────────────────────────── */
+  .rainbow-bar {
+    height: 4px;
+    width: 100%;
+    background: linear-gradient(90deg,
+      #e63946 0%,
+      #f4a261 16%,
+      #e9c46a 33%,
+      #2a9d8f 50%,
+      #264653 66%,
+      #6a0572 83%,
+      #e63946 100%
+    );
+    background-size: 200% 100%;
+    animation: rainbow-shift 6s linear infinite;
+  }
+
+  @keyframes rainbow-shift {
+    0%   { background-position: 0% 0%; }
+    100% { background-position: 200% 0%; }
+  }
+
+  /* ─── Gradient border ───────────────────────────────────────── */
+  .gradient-border {
+    position: relative;
+  }
+  .gradient-border::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(135deg, #e63946, #f4a261, #e9c46a, #2a9d8f, #6a0572);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* ─── Primary button (orange → teal gradient) ───────────────── */
+  .btn-primary {
+    @apply px-6 py-3 rounded-xl font-semibold text-white transition-all duration-300;
+    background: linear-gradient(135deg, #d4751a 0%, #2a9d8f 100%);
+    box-shadow: 0 4px 20px rgba(212, 117, 26, 0.25);
+  }
+  .btn-primary:hover {
+    background: linear-gradient(135deg, #e89b3a 0%, #34b8a8 100%);
+    box-shadow: 0 4px 28px rgba(42, 157, 143, 0.35);
+    transform: translateY(-1px);
+  }
+
+  /* ─── Card styles ───────────────────────────────────────────── */
+  .card-base {
+    @apply rounded-2xl transition-all duration-300;
+    background-color: rgb(var(--card));
+    border: 1px solid rgb(var(--border) / 0.6);
+  }
+
+  /* Legacy dark card (used in many pages) */
+  .card-dark {
+    @apply rounded-2xl backdrop-blur-sm;
+    border: 1px solid rgb(79 50 25 / 0.5);
+    background-color: rgb(26 15 5 / 0.8);
+  }
+
+  /* ─── Input styles ──────────────────────────────────────────── */
+  .input-base {
+    @apply w-full rounded-xl px-4 py-3 transition-colors outline-none;
+    background-color: rgb(var(--input));
+    color: rgb(var(--foreground));
+    border: 1px solid rgb(var(--border));
+  }
+  .input-base::placeholder { color: rgb(var(--muted-foreground)); }
+  .input-base:focus {
+    border-color: rgb(var(--primary));
+    box-shadow: 0 0 0 1px rgb(var(--primary) / 0.4);
+  }
+
+  /* Legacy dark input */
+  .input-dark {
+    @apply w-full rounded-xl px-4 py-3 text-white transition-colors outline-none;
+    border: 1px solid rgb(79 50 25);
+    background-color: rgb(46 28 13);
+  }
+  .input-dark::placeholder { color: rgb(163 118 72); }
+  .input-dark:focus {
+    border-color: rgb(212 117 26);
+    box-shadow: 0 0 0 1px rgb(212 117 26);
+  }
+
+  /* ─── Category badge colors ─────────────────────────────────── */
+  .badge-tejidos   { background: #2a9d8f; color: #fff; }
+  .badge-ceramica  { background: #e07c24; color: #fff; }
+  .badge-tallas    { background: #7b5e3a; color: #fff; }
+  .badge-bisuteria { background: #7c3aed; color: #fff; }
+  .badge-pinturas  { background: #2563eb; color: #fff; }
+  .badge-bordados  { background: #db2777; color: #fff; }
+  .badge-default   { background: #d4751a; color: #fff; }
+}
